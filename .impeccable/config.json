@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "ai-color-palette",
+        "value": "*",
+        "files": [
+          "src/app/admin/attempts/[attemptId]/GradeForm.tsx"
+        ],
+        "createdAt": "2026-12-05T13:19:03.487Z",
+        "reason": "Claude triage: flat indigo-700 on indigo-50 (no gradient, no cyan-on-dark); indigo is the app-wide accent and this band box pre-existed, only moved into BandGradeForm"
+      }
+    ]
+  }
+}

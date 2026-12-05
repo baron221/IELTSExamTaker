@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f7f7f9;
+  --foreground: #0f172a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  /* Exam colours switch with the candidate's colour setting. */
+  --color-exam-bg: var(--exam-bg);
+  --color-exam-fg: var(--exam-fg);
+  --color-exam-muted: var(--exam-muted);
+  --color-exam-panel: var(--exam-panel);
+  --color-exam-border: var(--exam-border);
+  --color-exam-accent: var(--exam-accent);
+  --color-exam-accent-fg: var(--exam-accent-fg);
+  --color-exam-subtle: var(--exam-subtle);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* ------------------------------------------------------------------ */
+/* Exam themes                                                          */
+/* ------------------------------------------------------------------ */
+.exam-root {
+  --exam-bg: #eef0f3;
+  --exam-fg: #111827;
+  --exam-muted: #e5e7eb;
+  --exam-panel: #ffffff;
+  --exam-border: #d4d7dd;
+  --exam-accent: #1e3a8a;
+  --exam-accent-fg: #ffffff;
+  --exam-subtle: #6b7280;
+  --exam-highlight: #fde68a;
+}
+.exam-root[data-theme="dark"] {
+  --exam-bg: #09090b;
+  --exam-fg: #f4f4f5;
+  --exam-muted: #27272a;
+  --exam-panel: #18181b;
+  --exam-border: #3f3f46;
+  --exam-accent: #93c5fd;
+  --exam-accent-fg: #0b1220;
+  --exam-subtle: #a1a1aa;
+  --exam-highlight: #854d0e;
+}
+.exam-root[data-theme="yellow"] {
+  --exam-bg: #000000;
+  --exam-fg: #ffef3a;
+  --exam-muted: #1a1a00;
+  --exam-panel: #000000;
+  --exam-border: #8a8000;
+  --exam-accent: #ffef3a;
+  --exam-accent-fg: #000000;
+  --exam-subtle: #d6cc3a;
+  --exam-highlight: #5a5200;
+}
+
+.exam-root mark.exam-hl {
+  background: var(--exam-highlight);
+  color: inherit;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+/* Quiet scrollbars inside exam panes. */
+.exam-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--exam-border) transparent;
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.animate-pulse-soft {
+  animation: pulse-soft 1.2s ease-in-out infinite;
+}

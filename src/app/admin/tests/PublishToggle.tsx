@@ -1,0 +1,27 @@
+"use client";
+
+import { useTransition } from "react";
+import { togglePublished } from "../actions";
+
+export function PublishToggle({ testId, published }: { testId: number; published: boolean }) {
+  const [pending, start] = useTransition();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={published}
+      disabled={pending}
+      onClick={() => start(() => togglePublished(testId))}
+      className="group inline-flex items-center gap-2 text-sm disabled:opacity-60"
+    >
+      <span
+        className={`relative h-5 w-9 rounded-full transition ${published ? "bg-emerald-500" : "bg-slate-300"}`}
+      >
+        <span
+          className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${published ? "left-4.5" : "left-0.5"}`}
+        />
+      </span>
+      <span className={published ? "text-emerald-700" : "text-slate-500"}>{published ? "Published" : "Draft"}</span>
+    </button>
+  );
+}

@@ -1,0 +1,313 @@
+"use client";
+
+import { Fragment } from "react";
+import type { PublicGroup } from "@/lib/test-schema";
+
+type Props = {
+  groups: PublicGroup[];
+  prefix: string;
+  answers: Record<string, string>;
+  flagged: Set<number>;
+  onAnswer: (key: string, value: string) => void;
+  onToggleFlag: (n: number) => void;
+  onFocusQuestion: (n: number) => void;
+};
+
+const letter = (i: number) => String.fromCharCode(65 + i);
+
+function rangeLabel(group: PublicGroup) {
+  const ns = group.questions.map((q) => q.n);
+  const min = Math.min(...ns);
+  const max = Math.max(...ns);
+  return min === max ? `Question ${min}` : `Questions ${min}–${max}`;
+}
+
+export function QuestionGroups(props: Props) {
+  return (
+    <div className="space-y-8">
+      {props.groups.map((group, gi) => (
+        <section key={gi} aria-label={rangeLabel(group)}>
+          <h3 className="text-[15px] font-bold">{rangeLabel(group)}</h3>
+          {group.instructions && (
+            <p className="mt-1 text-[15px] leading-relaxed whitespace-pre-line">{group.instructions}</p>
+          )}
+          <div className="mt-4">
+            <GroupBody group={group} {...props} />
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function GroupBody({ group, ...p }: Props & { group: PublicGroup }) {
+  switch (group.type) {
+    case "gap":
+      return (
+        <div className="rounded-lg border border-exam-border bg-exam-panel p-4">
+          {group.title && <p className="mb-3 text-center font-semibold">{group.title}</p>}
+          <ul className="space-y-3">
+            {group.questions.map((q) => (
+              <QuestionShell key={q.n} n={q.n} {...p} inline>
+                <GapPrompt
+                  prompt={q.prompt}
+                  n={q.n}
+                  value={p.answers[`${p.prefix}${q.n}`] ?? ""}
+                  onChange={(v) => p.onAnswer(`${p.prefix}${q.n}`, v)}
+                />
+              </QuestionShell>
+            ))}
+          </ul>
+        </div>
+      );
+
+    case "mcq":
+      return (
+        <ul className="space-y-6">
+          {group.questions.map((q) => (
+            <QuestionShell key={q.n} n={q.n} {...p}>
+              <p className="mb-2 font-medium">{q.prompt}</p>
+              <ChoiceList
+                name={`${p.prefix}${q.n}`}
+                n={q.n}
+                choices={q.options.map((o, i) => ({ value: letter(i), label: o, badge: letter(i) }))}
+                value={p.answers[`${p.prefix}${q.n}`] ?? ""}
+                onChange={(v) => p.onAnswer(`${p.prefix}${q.n}`, v)}
+              />
+            </QuestionShell>
+          ))}
+        </ul>
+      );
+
+    case "tfng":
+    case "ynng": {
+      const values = group.type === "tfng" ? ["TRUE", "FALSE", "NOT GIVEN"] : ["YES", "NO", "NOT GIVEN"];
+      return (
+        <>
+          <TfngLegend type={group.type} />
+          <ul className="mt-4 space-y-6">
+            {group.questions.map((q) => (
+              <QuestionShell key={q.n} n={q.n} {...p}>
+                <p className="mb-2">{q.prompt}</p>
+                <ChoiceList
+                  name={`${p.prefix}${q.n}`}
+                  n={q.n}
+                  choices={values.map((v) => ({ value: v, label: v }))}
+                  value={p.answers[`${p.prefix}${q.n}`] ?? ""}
+                  onChange={(v) => p.onAnswer(`${p.prefix}${q.n}`, v)}
+                />
+              </QuestionShell>
+            ))}
+          </ul>
+        </>
+      );
+    }
+
+    case "matching":
+      return (
+        <>
+          <div className="rounded-lg border border-exam-border bg-exam-panel p-4">
+            {group.optionsTitle && <p className="mb-2 font-semibold">{group.optionsTitle}</p>}
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[15px]">
+              {group.options.map((o) => (
+                <Fragment key={o.key}>
+                  <dt className="font-semibold">{o.key}</dt>
+                  <dd>{o.text}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </div>
+          <ul className="mt-4 space-y-3">
+            {group.questions.map((q) => {
+              const key = `${p.prefix}${q.n}`;
+              return (
+                <QuestionShell key={q.n} n={q.n} {...p} inline>
+                  <label className="flex flex-wrap items-center gap-3">
+                    <span>{q.prompt}</span>
+                    <select
+                      data-q={q.n}
+                      value={p.answers[key] ?? ""}
+                      onChange={(e) => p.onAnswer(key, e.target.value)}
+                      className="min-w-24 rounded-md border border-exam-border bg-exam-panel px-2 py-1.5 font-semibold focus:outline-2 focus:outline-exam-accent"
+                      aria-label={`Question ${q.n}`}
+                    >
+                      <option value="">{q.n}</option>
+                      {group.options.map((o) => (
+                        <option key={o.key} value={o.key}>
+                          {o.key}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </QuestionShell>
+              );
+            })}
+          </ul>
+        </>
+      );
+  }
+}
+
+function TfngLegend({ type }: { type: "tfng" | "ynng" }) {
+  const rows =
+    type === "tfng"
+      ? [
+          ["TRUE", "if the statement agrees with the information"],
+          ["FALSE", "if the statement contradicts the information"],
+          ["NOT GIVEN", "if there is no information on this"],
+        ]
+      : [
+          ["YES", "if the statement agrees with the views of the writer"],
+          ["NO", "if the statement contradicts the views of the writer"],
+          ["NOT GIVEN", "if it is impossible to say what the writer thinks about this"],
+        ];
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[15px]">
+      {rows.map(([k, v]) => (
+        <Fragment key={k}>
+          <dt className="font-bold">{k}</dt>
+          <dd>{v}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
+/** Wraps a question: number badge, review flag, and focus tracking for the navigator. */
+function QuestionShell({
+  n,
+  inline,
+  children,
+  flagged,
+  onToggleFlag,
+  onFocusQuestion,
+}: {
+  n: number;
+  inline?: boolean;
+  children: React.ReactNode;
+} & Pick<Props, "flagged" | "onToggleFlag" | "onFocusQuestion">) {
+  const isFlagged = flagged.has(n);
+  return (
+    <li
+      id={`q-${n}`}
+      onFocusCapture={() => onFocusQuestion(n)}
+      className={`group flex gap-3 scroll-mt-24 rounded-md ${inline ? "items-center" : "items-start"} ${
+        isFlagged ? "outline-2 outline-offset-4 outline-dashed outline-exam-accent/60" : ""
+      }`}
+    >
+      <span className="mt-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md border border-exam-border px-1.5 text-sm font-bold">
+        {n}
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+      <button
+        type="button"
+        onClick={() => onToggleFlag(n)}
+        aria-pressed={isFlagged}
+        title={isFlagged ? "Remove review mark" : "Mark for review"}
+        className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium transition ${
+          isFlagged
+            ? "bg-exam-accent text-exam-accent-fg"
+            : "text-exam-subtle opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-exam-muted"
+        }`}
+      >
+        {isFlagged ? "★ Review" : "☆ Review"}
+      </button>
+    </li>
+  );
+}
+
+function ChoiceList({
+  name,
+  n,
+  choices,
+  value,
+  onChange,
+}: {
+  name: string;
+  n: number;
+  choices: { value: string; label: string; badge?: string }[];
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={`Question ${n}`} className="space-y-1.5">
+      {choices.map((c, i) => {
+        const checked = value === c.value;
+        return (
+          <label
+            key={c.value}
+            className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition ${
+              checked
+                ? "border-exam-accent bg-exam-accent/10"
+                : "border-exam-border bg-exam-panel hover:bg-exam-muted"
+            }`}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={c.value}
+              checked={checked}
+              data-q={i === 0 ? n : undefined}
+              onChange={() => onChange(c.value)}
+              className="size-4 accent-exam-accent"
+            />
+            {c.badge && <span className="font-bold">{c.badge}</span>}
+            <span>{c.label}</span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function GapPrompt({
+  prompt,
+  n,
+  value,
+  onChange,
+}: {
+  prompt: string;
+  n: number;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const parts = prompt.split("___");
+  // Several blanks in one question ("What time ___ Tyler ___ (arrive)?") share one answer box.
+  // No blank at all = a whole answer, e.g. a sentence to write → a wide box on its own line.
+  const single = parts.length === 2;
+  const input = (
+    <input
+      type="text"
+      data-q={n}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={String(n)}
+      aria-label={`Question ${n}`}
+      autoComplete="off"
+      autoCorrect="off"
+      autoCapitalize="off"
+      spellCheck={false}
+      className={`rounded-md border border-exam-border bg-exam-panel px-2 py-1 font-semibold placeholder:font-bold placeholder:text-exam-subtle focus:outline-2 focus:outline-exam-accent ${
+        single ? "mx-1 inline-block w-44 text-center" : "mt-1 block w-full max-w-xl"
+      }`}
+    />
+  );
+  if (!single) {
+    return (
+      <span className="leading-9">
+        {parts.join("______")}
+        {input}
+      </span>
+    );
+  }
+  return (
+    <span className="leading-9">
+      {parts.map((text, i) => (
+        <Fragment key={i}>
+          {text}
+          {i < parts.length - 1 && input}
+        </Fragment>
+      ))}
+    </span>
+  );
+}

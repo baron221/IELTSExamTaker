@@ -1,0 +1,87 @@
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
+import { ExamShell } from "@/components/exam/ExamShell";
+import type { ExamProps } from "@/components/exam/types";
+import { availableSections, loadAttemptWithTest, SECTION_PREFIX, sectionDeadline, serverNow, syncExpiredSections } from "@/lib/attempts";
+import { requireUser } from "@/lib/auth";
+import { stripAnswers } from "@/lib/test-schema";
+
+export const metadata: Metadata = { title: "Exam" };
+
+export default async function ExamPage({ params }: PageProps<"/exam/[attemptId]">) {
+  const user = await requireUser();
+  const { attemptId } = await params;
+  const row = await loadAttemptWithTest(Number(attemptId));
+  if (!row || row.attempt.userId !== user.id) notFound();
+
+  const content = row.test.content;
+  // If the candidate left while a section was running, close the sections whose time is over.
+  const attempt = await syncExpiredSections(row.attempt, content);
+  if (attempt.status !== "in_progress" || !attempt.currentSection) {
+    redirect(`/student/results/${attempt.id}`);
+  }
+
+  const section = attempt.currentSection;
+  const order = availableSections(content);
+  const prefix = SECTION_PREFIX[section];
+
+  // Only this section's answers and content go to the browser — never the answer key.
+  const answers = Object.fromEntries(Object.entries(attempt.answers).filter(([k]) => k.startsWith(prefix)));
+
+  const props: ExamProps = {
+    attemptId: attempt.id,
+    testTitle: row.test.title,
+    candidate: { name: user.name, id: user.id },
+    section,
+    sectionNumber: order.indexOf(section) + 1,
+    totalSections: order.length,
+    durationMinutes: content[section]!.durationMinutes,
+    deadline: sectionDeadline(attempt, content),
+    serverNow: serverNow(),
+    answers,
+    format: content.format ?? "ielts",
+  };
+
+  if ((section === "grammar" || section === "vocabulary") && content[section]) {
+    props.questions = {
+      parts: content[section].parts.map((p, i) => ({ title: p.title || `Part ${i + 1}`, groups: stripAnswers(p.groups) })),
+    };
+  }
+
+  if (section === "listening" && content.listening) {
+    const l = content.listening;
+    const audio = l.audioUrl
+      ? [{ url: l.audioUrl, part: null }]
+      : l.parts.flatMap((p, i) => (p.audioUrl ? [{ url: p.audioUrl, part: i }] : []));
+    // Classroom mode: the teacher plays the recording through the room speakers, so the
+    // browser gets no audio at all. A test without any audio files is treated the same way.
+    const classroomMode = (l.classroomMode ?? false) || audio.length === 0;
+    props.listening = {
+      parts: l.parts.map((p, i) => ({ title: p.title || `Part ${i + 1}`, groups: stripAnswers(p.groups) })),
+      audio: classroomMode ? [] : audio,
+      classroomMode,
+    };
+  }
+  if (section === "reading" && content.reading) {
+    props.reading = {
+      passages: content.reading.passages.map((p) => ({
+        title: p.title,
+        subtitle: p.subtitle,
+        paragraphs: p.paragraphs,
+        labelled: p.labelled,
+        groups: stripAnswers(p.groups),
+      })),
+    };
+  }
+  if (section === "writing" && content.writing) {
+    props.writing = { tasks: content.writing.tasks };
+  }
+  if (section === "speaking" && content.speaking) {
+    props.speaking = {
+      parts: content.speaking.parts.map((p, i) => ({ ...p, title: p.title || `Part ${i + 1}` })),
+    };
+  }
+
+  // Fresh client state for each section, and again when the instructions screen gives way to the timed test.
+  return <ExamShell key={`${attempt.id}-${section}-${props.deadline ? "live" : "intro"}`} {...props} />;
+}

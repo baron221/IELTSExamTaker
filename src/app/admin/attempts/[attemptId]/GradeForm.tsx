@@ -1,0 +1,290 @@
+"use client";
+
+import { startTransition, useActionState, useState, useTransition } from "react";
+import { cx, ui } from "@/components/ui";
+import type { AttemptFeedback, CriteriaScores } from "@/db/schema";
+import { taskBand, writingBand } from "@/lib/scoring";
+import { deleteAttempt, gradeAttempt, type GradeState } from "../../actions";
+
+const CRITERIA: [keyof CriteriaScores, string][] = [
+  ["ta", "Task achievement / response"],
+  ["cc", "Coherence & cohesion"],
+  ["lr", "Lexical resource"],
+  ["gra", "Grammatical range & accuracy"],
+];
+
+type Partial4 = Partial<Record<keyof CriteriaScores, number>>;
+const complete = (s: Partial4): s is CriteriaScores => CRITERIA.every(([k]) => s[k] != null);
+
+export function GradeForm({
+  attemptId,
+  writingTasks,
+  hasSpeaking,
+  feedback,
+  speakingBand,
+  rubric,
+}: {
+  attemptId: number;
+  writingTasks: number;
+  /** The test has a Speaking section recorded on the computer. */
+  hasSpeaking: boolean;
+  feedback: AttemptFeedback;
+  speakingBand: number | null;
+  /** General English: writing is marked with these criteria (points) instead of IELTS bands. */
+  rubric?: { name: string; max: number }[];
+}) {
+  if (rubric) return <PointsGradeForm attemptId={attemptId} rubric={rubric} feedback={feedback} />;
+  return (
+    <BandGradeForm
+      attemptId={attemptId}
+      writingTasks={writingTasks}
+      hasSpeaking={hasSpeaking}
+      feedback={feedback}
+      speakingBand={speakingBand}
+    />
+  );
+}
+
+/** General English writing: one score per criterion, e.g. Task Achievement 4 / 5. */
+function PointsGradeForm({
+  attemptId,
+  rubric,
+  feedback,
+}: {
+  attemptId: number;
+  rubric: { name: string; max: number }[];
+  feedback: AttemptFeedback;
+}) {
+  const [state, action, pending] = useActionState<GradeState, FormData>(gradeAttempt, {});
+  const [scores, setScores] = useState<(number | undefined)[]>(() => rubric.map((_, i) => feedback.writingRubric?.[i]));
+  const [comment, setComment] = useState(feedback.writingComment ?? "");
+  const done = scores.every((s) => s != null);
+  const total = scores.reduce<number>((s, x) => s + (x ?? 0), 0);
+  const max = rubric.reduce((s, c) => s + c.max, 0);
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => action(data));
+      }}
+      className={cx(ui.card, "sticky top-24 space-y-5 p-5")}
+    >
+      <input type="hidden" name="attemptId" value={attemptId} />
+      <h2 className="font-semibold text-slate-900">Mark the writing</h2>
+      <div className="space-y-2">
+        {rubric.map((c, i) => (
+          <label key={c.name} className="flex items-center justify-between gap-3 text-sm text-slate-600">
+            <span>{c.name}</span>
+            <span className="flex items-center gap-1.5">
+              <select
+                name={`wr_${i}`}
+                value={scores[i] ?? ""}
+                onChange={(e) =>
+                  setScores((s) => s.map((x, j) => (j === i ? (e.target.value === "" ? undefined : Number(e.target.value)) : x)))
+                }
+                className={cx(ui.input, "w-20 py-1.5")}
+              >
+                <option value="">–</option>
+                {Array.from({ length: c.max * 2 + 1 }, (_, k) => c.max - k * 0.5).map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+              <span className="w-8 text-slate-400">/ {c.max}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center justify-between rounded-xl bg-indigo-50 px-4 py-3">
+        <span className="text-sm font-medium text-indigo-800">Writing</span>
+        <span className="text-2xl font-bold text-indigo-700 tabular-nums">
+          {done ? total : "—"}
+          <span className="text-base font-medium"> / {max}</span>
+        </span>
+      </div>
+      <div>
+        <label htmlFor="writingComment" className={ui.label}>
+          Feedback for the student
+        </label>
+        <textarea
+          id="writingComment"
+          name="writingComment"
+          rows={4}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          className={ui.input}
+          placeholder="Strengths, weaknesses and what to work on…"
+        />
+      </div>
+      {state.error && (
+        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
+          {state.error}
+        </p>
+      )}
+      {state.ok && <p className="text-sm text-emerald-700">✓ Marks saved. The student can see them now.</p>}
+      <button type="submit" disabled={pending} className={cx(ui.btn, ui.btnPrimary, "w-full")}>
+        {pending ? "Saving…" : "Save marks"}
+      </button>
+    </form>
+  );
+}
+
+function BandGradeForm({
+  attemptId,
+  writingTasks,
+  hasSpeaking,
+  feedback,
+  speakingBand,
+}: {
+  attemptId: number;
+  writingTasks: number;
+  hasSpeaking: boolean;
+  feedback: AttemptFeedback;
+  speakingBand: number | null;
+}) {
+  const [state, action, pending] = useActionState<GradeState, FormData>(gradeAttempt, {});
+  const [t1, setT1] = useState<Partial4>(feedback.task1 ?? {});
+  const [t2, setT2] = useState<Partial4>(feedback.task2 ?? {});
+  const [speaking, setSpeaking] = useState(speakingBand?.toString() ?? "");
+  const [writingComment, setWritingComment] = useState(feedback.writingComment ?? "");
+  const [speakingComment, setSpeakingComment] = useState(feedback.speakingComment ?? "");
+
+  const tasks = [
+    { prefix: "t1", label: "Task 1", scores: t1, set: setT1 },
+    { prefix: "t2", label: "Task 2", scores: t2, set: setT2 },
+  ].slice(0, writingTasks);
+
+  const preview = writingBand(complete(t1) ? t1 : undefined, complete(t2) ? t2 : undefined);
+
+  return (
+    <form
+      onSubmit={(e) => {
+        // Dispatch manually: a plain form action makes React reset the form afterwards,
+        // which visually clears controlled <select> fields.
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => action(data));
+      }}
+      className={cx(ui.card, "sticky top-24 space-y-6 p-5")}
+    >
+      <input type="hidden" name="attemptId" value={attemptId} />
+      <h2 className="font-semibold text-slate-900">Grade</h2>
+
+      {tasks.map((t) => (
+        <fieldset key={t.prefix}>
+          <legend className="mb-2 flex w-full items-center justify-between text-sm font-semibold text-slate-800">
+            <span>Writing {t.label}</span>
+            <span className="text-indigo-600">{complete(t.scores) ? taskBand(t.scores).toFixed(1) : "—"}</span>
+          </legend>
+          <div className="space-y-2">
+            {CRITERIA.map(([k, label]) => (
+              <label key={k} className="flex items-center justify-between gap-3 text-sm text-slate-600">
+                <span>{label}</span>
+                <select
+                  name={`${t.prefix}_${k}`}
+                  value={t.scores[k] ?? ""}
+                  onChange={(e) =>
+                    t.set({ ...t.scores, [k]: e.target.value === "" ? undefined : Number(e.target.value) })
+                  }
+                  className={cx(ui.input, "w-20 py-1.5")}
+                >
+                  <option value="">–</option>
+                  {Array.from({ length: 10 }, (_, i) => 9 - i).map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+
+      {writingTasks > 0 && (
+        <>
+          <div className="flex items-center justify-between rounded-xl bg-indigo-50 px-4 py-3">
+            <span className="text-sm font-medium text-indigo-800">Writing band</span>
+            <span className="text-2xl font-bold text-indigo-700 tabular-nums">{preview?.toFixed(1) ?? "—"}</span>
+          </div>
+          <div>
+            <label htmlFor="writingComment" className={ui.label}>
+              Writing feedback
+            </label>
+            <textarea
+              id="writingComment"
+              name="writingComment"
+              rows={4}
+              value={writingComment}
+              onChange={(e) => setWritingComment(e.target.value)}
+              className={ui.input}
+              placeholder="Strengths, weaknesses and what to work on…"
+            />
+          </div>
+        </>
+      )}
+
+      {hasSpeaking && (
+        <div className={cx(writingTasks > 0 && "border-t border-slate-100 pt-5")}>
+          <label htmlFor="speaking" className={ui.label}>
+            Speaking band <span className="font-normal text-slate-400">(from the recorded answers)</span>
+          </label>
+          <select
+            id="speaking"
+            name="speaking"
+            value={speaking}
+            onChange={(e) => setSpeaking(e.target.value)}
+            className={ui.input}
+          >
+            <option value="">Choose a band…</option>
+            {Array.from({ length: 19 }, (_, i) => 9 - i * 0.5).map((b) => (
+              <option key={b} value={b}>
+                {b.toFixed(1)}
+              </option>
+            ))}
+          </select>
+          <textarea
+            name="speakingComment"
+            rows={3}
+            value={speakingComment}
+            onChange={(e) => setSpeakingComment(e.target.value)}
+            className={cx(ui.input, "mt-2")}
+            placeholder="Speaking feedback (optional)"
+            aria-label="Speaking feedback"
+          />
+        </div>
+      )}
+
+      {state.error && (
+        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
+          {state.error}
+        </p>
+      )}
+      {state.ok && <p className="text-sm text-emerald-700">✓ Grades saved. The student can see them now.</p>}
+      <button type="submit" disabled={pending} className={cx(ui.btn, ui.btnPrimary, "w-full")}>
+        {pending ? "Saving…" : "Save grades"}
+      </button>
+    </form>
+  );
+}
+
+export function DeleteAttemptButton({ attemptId }: { attemptId: number }) {
+  const [pending, start] = useTransition();
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => {
+        if (confirm("Delete this submission? The student will be able to take the test again.")) {
+          start(() => deleteAttempt(attemptId));
+        }
+      }}
+      className={cx(ui.btn, ui.btnDanger, "px-3 py-1.5 text-xs")}
+    >
+      Delete
+    </button>
+  );
+}

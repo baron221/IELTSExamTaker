@@ -1,0 +1,33 @@
+import Link from "next/link";
+import { Suspense } from "react";
+import { UserMenu, UserMenuSkeleton } from "@/components/UserMenu";
+import { AdminNav, NavLinks } from "./AdminNav";
+
+export default function AdminLayout({ children }: LayoutProps<"/admin">) {
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[15rem_1fr]">
+      <aside className="bg-slate-950 px-4 py-4 lg:sticky lg:top-0 lg:h-dvh lg:py-6">
+        <Link href="/admin" className="mb-0 flex items-center gap-3 px-2 lg:mb-8">
+          <span className="grid size-9 place-items-center rounded-xl bg-white text-xs font-black text-slate-950">IE</span>
+          <span className="leading-tight">
+            <span className="block text-sm font-semibold text-white">IELTS Exam Centre</span>
+            <span className="block text-xs text-slate-500">Staff panel</span>
+          </span>
+        </Link>
+        <div className="mt-4 lg:mt-0">
+          <Suspense fallback={<NavLinks pathname={null} />}>
+            <AdminNav />
+          </Suspense>
+        </div>
+      </aside>
+      <div className="min-w-0">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-end border-b border-slate-200/80 bg-white/80 px-6 backdrop-blur">
+          <Suspense fallback={<UserMenuSkeleton />}>
+            <UserMenu />
+          </Suspense>
+        </header>
+        <main className="mx-auto max-w-6xl px-6 py-10">{children}</main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,90 @@
+import { count, desc, eq } from "drizzle-orm";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { ResultCell } from "@/components/results";
+import { cx, EmptyState, formatDate, PageHeader, StatusBadge, ui } from "@/components/ui";
+import { db } from "@/db";
+import { attempts, tests, users } from "@/db/schema";
+import { requireUser } from "@/lib/auth";
+
+export const metadata: Metadata = { title: "Overview" };
+
+export default async function AdminOverview() {
+  await requireUser(["admin", "teacher"]);
+
+  const [[students], [testCount], [awaiting], recent] = await Promise.all([
+    db.select({ n: count() }).from(users).where(eq(users.role, "student")),
+    db.select({ n: count() }).from(tests),
+    db.select({ n: count() }).from(attempts).where(eq(attempts.status, "submitted")),
+    db
+      .select({ attempt: attempts, testTitle: tests.title, content: tests.content, studentName: users.name })
+      .from(attempts)
+      .innerJoin(tests, eq(attempts.testId, tests.id))
+      .innerJoin(users, eq(attempts.userId, users.id))
+      .orderBy(desc(attempts.startedAt))
+      .limit(8),
+  ]);
+
+  const stats = [
+    { label: "Students", value: students.n, href: "/admin/users" },
+    { label: "Tests", value: testCount.n, href: "/admin/tests" },
+    { label: "Awaiting grading", value: awaiting.n, href: "/admin/attempts?status=submitted", highlight: awaiting.n > 0 },
+  ];
+
+  return (
+    <>
+      <PageHeader title="Overview" description="What's happening in your centre." />
+      <div className="grid gap-4 sm:grid-cols-3">
+        {stats.map((s) => (
+          <Link
+            key={s.label}
+            href={s.href}
+            className={cx(ui.card, "group p-5 transition hover:shadow-md", s.highlight && "ring-2 ring-amber-300")}
+          >
+            <p className="text-sm text-slate-500">{s.label}</p>
+            <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{s.value}</p>
+            <p className="mt-3 text-xs font-medium text-indigo-600 opacity-0 transition group-hover:opacity-100">Open →</p>
+          </Link>
+        ))}
+      </div>
+
+      <h2 className="mt-12 mb-4 text-lg font-semibold text-slate-900">Recent activity</h2>
+      {recent.length === 0 ? (
+        <EmptyState title="No submissions yet" description="When students take tests, they'll show up here." />
+      ) : (
+        <div className={cx(ui.card, "overflow-x-auto")}>
+          <table className="w-full">
+            <thead className="border-b border-slate-100 bg-slate-50/70">
+              <tr>
+                <th className={ui.th}>Student</th>
+                <th className={ui.th}>Test</th>
+                <th className={ui.th}>Started</th>
+                <th className={cx(ui.th, "text-center")}>Overall</th>
+                <th className={ui.th}>Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {recent.map(({ attempt: a, testTitle, content, studentName }) => (
+                <tr key={a.id} className="hover:bg-slate-50/60">
+                  <td className={cx(ui.td, "font-medium text-slate-900")}>
+                    <Link href={`/admin/attempts/${a.id}`} className="hover:text-indigo-600">
+                      {studentName}
+                    </Link>
+                  </td>
+                  <td className={ui.td}>{testTitle}</td>
+                  <td className={cx(ui.td, "text-slate-500")}>{formatDate(a.startedAt)}</td>
+                  <td className={cx(ui.td, "text-center")}>
+                    <ResultCell attempt={a} content={content} />
+                  </td>
+                  <td className={ui.td}>
+                    <StatusBadge status={a.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

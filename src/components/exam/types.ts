@@ -1,0 +1,77 @@
+import type { SectionKey } from "@/db/schema";
+import type { ExamFormat, PublicGroup } from "@/lib/test-schema";
+
+export type ExamPart = {
+  /** Tab label in the bottom navigation, e.g. "Part 1". */
+  label: string;
+  /** Question numbers in this part (for writing: the task number). */
+  numbers: number[];
+};
+
+export type ListeningData = {
+  parts: { title: string; groups: PublicGroup[] }[];
+  /** Recordings played in order. Empty in classroom mode. */
+  audio: { url: string; part: number | null }[];
+  /** Classroom mode: the teacher plays the audio through the room speakers; no player in the browser. */
+  classroomMode: boolean;
+};
+
+export type ReadingData = {
+  passages: {
+    title: string;
+    subtitle?: string;
+    paragraphs: string[];
+    labelled: boolean;
+    groups: PublicGroup[];
+  }[];
+};
+
+export type WritingData = {
+  tasks: { prompt: string; imageUrl?: string; minWords: number; maxWords?: number }[];
+};
+
+/** General English Grammar / Vocabulary: groups of questions, no passage or audio. */
+export type QuestionsData = {
+  parts: { title: string; groups: PublicGroup[] }[];
+};
+
+export type SpeakingData = {
+  parts: {
+    title: string;
+    instructions: string;
+    prepSeconds: number;
+    answerSeconds: number;
+    questions: { n: number; prompt: string }[];
+  }[];
+};
+
+export type ExamProps = {
+  attemptId: number;
+  testTitle: string;
+  candidate: { name: string; id: number };
+  section: SectionKey;
+  sectionNumber: number;
+  totalSections: number;
+  durationMinutes: number;
+  /** Epoch ms when the section closes; null = instructions screen. */
+  deadline: number | null;
+  serverNow: number;
+  answers: Record<string, string>;
+  /** "ielts" or "general" (General English course test). */
+  format: ExamFormat;
+  listening?: ListeningData;
+  /** Grammar or Vocabulary section. */
+  questions?: QuestionsData;
+  reading?: ReadingData;
+  writing?: WritingData;
+  speaking?: SpeakingData;
+};
+
+export const PREFIX: Record<SectionKey, string> = {
+  listening: "L",
+  reading: "R",
+  grammar: "G",
+  vocabulary: "V",
+  writing: "W",
+  speaking: "S",
+};

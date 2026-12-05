@@ -1,0 +1,168 @@
+import "server-only";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { type Attempt, attempts, SECTIONS, type SectionKey, type Test, tests } from "@/db/schema";
+import {
+  autoPoints,
+  generalTotal,
+  isGeneral,
+  listeningBand,
+  markListening,
+  markReading,
+  needsTeacher,
+  overallFor,
+  readingBand,
+} from "./scoring";
+import type { TestContent } from "./test-schema";
+
+/** Answers saved this long after the deadline are still accepted (slow networks). */
+export const SAVE_GRACE_MS = 30_000;
+
+export const SECTION_PREFIX: Record<SectionKey, string> = {
+  listening: "L",
+  reading: "R",
+  grammar: "G",
+  vocabulary: "V",
+  writing: "W",
+  speaking: "S",
+};
+
+/** Server clock, sent to the browser so its countdown can correct for a wrong local clock. */
+export function serverNow(): number {
+  return Date.now();
+}
+
+export function availableSections(content: TestContent): SectionKey[] {
+  return SECTIONS.filter((s) => content[s] != null);
+}
+
+export function sectionDurationMs(content: TestContent, section: SectionKey): number {
+  return (content[section]?.durationMinutes ?? 0) * 60_000;
+}
+
+export function sectionDeadline(attempt: Attempt, content: TestContent): number | null {
+  if (!attempt.currentSection || !attempt.sectionStartedAt) return null;
+  return attempt.sectionStartedAt.getTime() + sectionDurationMs(content, attempt.currentSection);
+}
+
+export async function loadAttemptWithTest(attemptId: number): Promise<{ attempt: Attempt; test: Test } | null> {
+  const [row] = await db
+    .select({ attempt: attempts, test: tests })
+    .from(attempts)
+    .innerJoin(tests, eq(attempts.testId, tests.id))
+    .where(eq(attempts.id, attemptId))
+    .limit(1);
+  return row ?? null;
+}
+
+/** Auto-mark listening/reading and close the attempt. */
+function finalScores(attempt: Attempt, content: TestContent) {
+  const l = markListening(content, attempt.answers);
+  const r = markReading(content, attempt.answers);
+  const lRaw = l?.filter((q) => q.isCorrect).length ?? null;
+  const rRaw = r?.filter((q) => q.isCorrect).length ?? null;
+  const lBand = l && lRaw != null ? listeningBand(lRaw, l.length) : null;
+  const rBand = r && rRaw != null ? readingBand(rRaw, r.length) : null;
+  if (isGeneral(content)) {
+    // General English: points per section instead of bands; Writing/Speaking points come from the teacher.
+    const points = { ...attempt.feedback.points, ...autoPoints(content, attempt.answers) };
+    const { total, max } = generalTotal(content, points);
+    return {
+      listeningRaw: lRaw,
+      listeningTotal: l?.length ?? null,
+      readingRaw: rRaw,
+      readingTotal: r?.length ?? null,
+      feedback: { ...attempt.feedback, points, max, total: total ?? undefined },
+    };
+  }
+  return {
+    listeningRaw: lRaw,
+    listeningTotal: l?.length ?? null,
+    listeningBand: lBand,
+    readingRaw: rRaw,
+    readingTotal: r?.length ?? null,
+    readingBand: rBand,
+    overallBand: overallFor(content, {
+      listeningBand: lBand,
+      readingBand: rBand,
+      writingBand: attempt.writingBand,
+      speakingBand: attempt.speakingBand,
+    }),
+  };
+}
+
+/** Move to the next section, or submit the attempt if this was the last one. */
+export async function advanceSection(attempt: Attempt, content: TestContent): Promise<Attempt> {
+  const order = availableSections(content);
+  const idx = attempt.currentSection ? order.indexOf(attempt.currentSection) : -1;
+  const next = order[idx + 1] ?? null;
+
+  const patch: Partial<Attempt> = next
+    ? { currentSection: next, sectionStartedAt: null }
+    : {
+        currentSection: null,
+        sectionStartedAt: null,
+        // Without Writing/Speaking there is nothing for a teacher to mark: the result is final now.
+        ...(needsTeacher(content)
+          ? { status: "submitted" as const }
+          : { status: "graded" as const, gradedAt: new Date() }),
+        submittedAt: new Date(),
+        ...finalScores(attempt, content),
+      };
+
+  // Guard on the current section so two concurrent requests cannot skip a section.
+  const [updated] = await db
+    .update(attempts)
+    .set(patch)
+    .where(
+      and(
+        eq(attempts.id, attempt.id),
+        eq(attempts.status, "in_progress"),
+        attempt.currentSection ? eq(attempts.currentSection, attempt.currentSection) : undefined,
+      ),
+    )
+    .returning();
+  return updated ?? (await loadAttemptWithTest(attempt.id))!.attempt;
+}
+
+/** Skip any sections whose time (plus grace) has fully run out, e.g. after the student closed the tab. */
+export async function syncExpiredSections(attempt: Attempt, content: TestContent): Promise<Attempt> {
+  let current = attempt;
+  for (let i = 0; i < SECTIONS.length; i++) {
+    const deadline = sectionDeadline(current, content);
+    if (current.status !== "in_progress" || deadline == null || Date.now() <= deadline + SAVE_GRACE_MS) break;
+    current = await advanceSection(current, content);
+  }
+  return current;
+}
+
+/** Merge answers for the current section only. Returns false if the section is closed. */
+export async function mergeAnswers(
+  attempt: Attempt,
+  content: TestContent,
+  section: SectionKey,
+  incoming: Record<string, string>,
+): Promise<{ ok: boolean; attempt: Attempt }> {
+  const deadline = sectionDeadline(attempt, content);
+  if (
+    attempt.status !== "in_progress" ||
+    attempt.currentSection !== section ||
+    deadline == null ||
+    Date.now() > deadline + SAVE_GRACE_MS
+  ) {
+    return { ok: false, attempt };
+  }
+  // Speaking answers are recording file names written only by /api/recordings — never by the browser.
+  if (section === "speaking") return { ok: true, attempt };
+  const prefix = SECTION_PREFIX[section];
+  // Grammar answers can be whole sentences ("Are there any armchairs in the living room?").
+  const maxLen = section === "writing" ? 20_000 : section === "grammar" || section === "vocabulary" ? 400 : 200;
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(incoming)) {
+    if (typeof v !== "string" || !new RegExp(`^${prefix}\\d{1,3}$`).test(k)) continue;
+    clean[k] = v.slice(0, maxLen);
+  }
+  const merged = { ...attempt.answers, ...clean };
+  const [updated] = await db.update(attempts).set({ answers: merged }).where(eq(attempts.id, attempt.id)).returning();
+  return { ok: true, attempt: updated };
+}
